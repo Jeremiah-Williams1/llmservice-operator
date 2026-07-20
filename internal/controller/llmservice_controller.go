@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -47,9 +48,21 @@ type LLMServiceReconciler struct {
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.24.1/pkg/reconcile
 func (r *LLMServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
+	log := logf.FromContext(ctx)
 
-	// TODO(user): your logic here
+	var llmService appsv1alpha1.LLMService
+	err := r.Get(ctx, req.NamespacedName, &llmService)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			log.Info("LLMService deleted, nothing to do", "name", req.Name)
+			return ctrl.Result{}, nil
+		}
+
+		log.Error(err, "Unable to get LLMservice")
+		return ctrl.Result{}, err
+	}
+
+	log.Info("saw an LLMService", "name", llmService.Name, "model", llmService.Spec.Model)
 
 	return ctrl.Result{}, nil
 }

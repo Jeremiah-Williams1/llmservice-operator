@@ -31,9 +31,30 @@ type LLMServiceSpec struct {
 	// The following markers will use OpenAPI v3 schema to validate the value
 	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
 
-	// foo is an example field of LLMService. Edit llmservice_types.go to remove/update
-	// +optional
-	Foo *string `json:"foo,omitempty"`
+	// the name of the LLM from Hugging Face
+	// +kubebuilder:validation:required
+	Model string `json:"model"`
+
+	// Replicas is the desired number of pod replicas.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:default=1
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// GPURequired indicates whether this workload needs a GPU.
+	// +kubebuilder:default=false
+	GpuRequired *bool `json:"gpuRequired,omitempty"`
+
+	// Scaling defines the KEDA min/max replica bounds.
+	Scaling *AutoscalingConfig `json:"autoscaling,omitempty"`
+}
+
+// AutoscalingConfig acts as the main wrapper inside your main application spec.
+type AutoscalingConfig struct {
+	// +kubebuilder:validation:Minimum=0
+	Min *int32 `json:"minReplicaCount,omitempty"`
+
+	// +kubebuilder:validation:Mininum=1
+	Max *int32 `json:"maxReplicaCount,omitempty"`
 }
 
 // LLMServiceStatus defines the observed state of LLMService.
@@ -71,7 +92,8 @@ type LLMService struct {
 	metav1.ObjectMeta `json:"metadata,omitzero"`
 
 	// spec defines the desired state of LLMService
-	// +required
+	// +requiredkubectl explain llmservice.spec
+
 	Spec LLMServiceSpec `json:"spec"`
 
 	// status defines the observed state of LLMService

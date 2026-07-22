@@ -78,6 +78,8 @@ type LLMServiceStatus struct {
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	Phase string `json:"phase,omitempty"`
 }
 
 // +kubebuilder:object:root=true

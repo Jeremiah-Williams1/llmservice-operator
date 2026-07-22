@@ -40,23 +40,28 @@ spec:
             description: LLMServiceSpec defines the desired state of LLMService
             properties:
               autoscaling:
-                description: AutoscalingConfig acts as the main wrapper inside your
-                  main application spec.
+                description: Scaling defines the KEDA min/max replica bounds.
                 properties:
                   maxReplicaCount:
                     format: int32
                     type: integer
                   minReplicaCount:
                     format: int32
+                    minimum: 0
                     type: integer
                 type: object
               gpuRequired:
+                default: false
+                description: GPURequired indicates whether this workload needs a GPU.
                 type: boolean
               model:
                 description: the name of the LLM from Hugging Face
                 type: string
               replicas:
+                default: 1
+                description: Replicas is the desired number of pod replicas.
                 format: int32
+                minimum: 0
                 type: integer
             required:
             - model
@@ -133,6 +138,8 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              phase:
+                type: string
             type: object
         required:
         - spec

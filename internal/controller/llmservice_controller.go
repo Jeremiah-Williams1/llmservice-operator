@@ -64,6 +64,12 @@ func (r *LLMServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	log.Info("saw an LLMService", "name", llmService.Name, "model", llmService.Spec.Model)
 
+	llmService.Status.Phase = "Seen"
+	if err := r.Status().Update(ctx, &llmService); err != nil {
+		log.Error(err, "unable to update LLMService status")
+		return ctrl.Result{}, err
+	}
+
 	return ctrl.Result{}, nil
 }
 

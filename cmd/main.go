@@ -37,6 +37,7 @@ import (
 
 	appsv1alpha1 "github.com/Jeremiah-Williams1/llmservice-operator/api/v1alpha1"
 	"github.com/Jeremiah-Williams1/llmservice-operator/internal/controller"
+	kedav1alpha1 "github.com/kedacore/keda/v2/apis/keda/v1alpha1"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -47,7 +48,7 @@ var (
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-
+	utilruntime.Must(kedav1alpha1.AddToScheme(scheme))
 	utilruntime.Must(appsv1alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 }

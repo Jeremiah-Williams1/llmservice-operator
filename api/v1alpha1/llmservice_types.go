@@ -44,6 +44,11 @@ type LLMServiceSpec struct {
 	// +kubebuilder:default=false
 	GpuRequired *bool `json:"gpuRequired,omitempty"`
 
+	// CPURequest is the CPU resource request for the container, in Kubernetes
+	// quantity format (e.g. "100m", "500m", "1").
+	// +kubebuilder:default="100m"
+	CPURequest string `json:"cpuRequest,omitempty"`
+
 	// Scaling defines the KEDA min/max replica bounds.
 	Scaling *AutoscalingConfig `json:"autoscaling,omitempty"`
 }

@@ -47,13 +47,12 @@ type LLMServiceReconciler struct {
 // +kubebuilder:rbac:groups=apps.jerremiah.dev,resources=llmservices,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps.jerremiah.dev,resources=llmservices/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=apps.jerremiah.dev,resources=llmservices/finalizers,verbs=update
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=keda.sh,resources=scaledobjects,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the LLMService object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
 //
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.24.1/pkg/reconcile
@@ -71,12 +70,13 @@ func (r *LLMServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	// --- Resolve desired values, once, before touching any child object ---
+
 	var desiredMin, desiredMax int32 = 1, 1
 	if llmService.Spec.Replicas != nil {
 		desiredMin = *llmService.Spec.Replicas
 		desiredMax = *llmService.Spec.Replicas
 	}
-
 	if llmService.Spec.Scaling != nil {
 		if llmService.Spec.Scaling.Min != nil {
 			desiredMin = *llmService.Spec.Scaling.Min
@@ -86,169 +86,154 @@ func (r *LLMServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
+	// CPURequest has a static CRD-level default ("100m"), so by the time we
+	// see it here it should never be empty — but guard anyway since this
+	// object could have been created before the field/default existed.
+	cpuRequest := llmService.Spec.CPURequest
+	if cpuRequest == "" {
+		cpuRequest = "100m"
+	}
+
 	labels := map[string]string{"app": llmService.Name}
 
-	// Checking or Creating the Deployment for the LLMService
-	found := &appsv1.Deployment{}
-	err = r.Get(ctx, types.NamespacedName{Name: llmService.Name, Namespace: llmService.Namespace}, found)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			deployment := &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      llmService.Name,
-					Namespace: llmService.Namespace,
-				},
-				Spec: appsv1.DeploymentSpec{
-					Replicas: llmService.Spec.Replicas,
-					Selector: &metav1.LabelSelector{
-						MatchLabels: labels,
-					},
-					Template: corev1.PodTemplateSpec{
-						ObjectMeta: metav1.ObjectMeta{
-							Labels: labels,
-						},
-						Spec: corev1.PodSpec{
-							Containers: []corev1.Container{
-								{
-									Name:  "nginx",
-									Image: "nginx",
-									Resources: corev1.ResourceRequirements{
-										Requests: corev1.ResourceList{
-											corev1.ResourceCPU: resource.MustParse("100m"),
-										},
-									},
-								},
+	// --- Deployment: create-or-update, single source of truth for its shape ---
+
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      llmService.Name,
+			Namespace: llmService.Namespace,
+		},
+	}
+
+	deployResult, err := controllerutil.CreateOrUpdate(ctx, r.Client, deployment, func() error {
+		deployment.Spec.Replicas = llmService.Spec.Replicas
+		deployment.Spec.Selector = &metav1.LabelSelector{
+			MatchLabels: labels,
+		}
+		deployment.Spec.Template = corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{
+				Labels: labels,
+			},
+			Spec: corev1.PodSpec{
+				Containers: []corev1.Container{
+					{
+						Name:  "nginx",
+						Image: "nginx",
+						Resources: corev1.ResourceRequirements{
+							Requests: corev1.ResourceList{
+								corev1.ResourceCPU: resource.MustParse(cpuRequest),
 							},
 						},
 					},
 				},
-			}
-
-			if err := controllerutil.SetControllerReference(&llmService, deployment, r.Scheme); err != nil {
-				log.Error(err, "unable to set owner reference")
-				return ctrl.Result{}, err
-			}
-
-			if err := r.Create(ctx, deployment); err != nil {
-				log.Error(err, "unable to create Deployment", "deployment", deployment.Name)
-				return ctrl.Result{}, err
-			}
-			log.Info("created Deployment", "deployment", deployment.Name)
-			return ctrl.Result{}, nil
+			},
 		}
-
-		log.Error(err, "unable to get Deployment")
-		return ctrl.Result{}, err
-	}
-
-	log.Info("Deployment already exists, nothing to do yet", "deployment", found.Name)
-
-	// Checking or Creating the service for the llmService
-	svc := &corev1.Service{}
-	err = r.Get(ctx, types.NamespacedName{Name: llmService.Name, Namespace: llmService.Namespace}, svc)
+		return controllerutil.SetControllerReference(&llmService, deployment, r.Scheme)
+	})
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			service := &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      llmService.Name,
-					Namespace: llmService.Namespace,
-				},
-				Spec: corev1.ServiceSpec{
-					Ports: []corev1.ServicePort{
-						{
-							Port:       80,
-							TargetPort: intstr.FromInt(80),
-						},
-					},
-					Selector: labels,
-					Type:     "NodePort",
-				},
-			}
-
-			if err := controllerutil.SetControllerReference(&llmService, service, r.Scheme); err != nil {
-				log.Error(err, "unable to set owner reference")
-				return ctrl.Result{}, err
-			}
-
-			if err := r.Create(ctx, service); err != nil {
-				log.Error(err, "unable to create service", "Service", service.Name)
-				return ctrl.Result{}, err
-			}
-			log.Info("created Service", "Service", service.Name)
-			return ctrl.Result{}, nil
-		}
-
-		log.Error(err, "unable to get Service")
+		log.Error(err, "unable to create or update Deployment", "deployment", deployment.Name)
 		return ctrl.Result{}, err
 	}
+	if deployResult != controllerutil.OperationResultNone {
+		log.Info("reconciled Deployment", "deployment", deployment.Name, "result", deployResult)
+	}
 
-	// Checking Or Creating the ScaledObject
-	keda := &kedav1alpha1.ScaledObject{}
-	err = r.Get(ctx, types.NamespacedName{Name: llmService.Name, Namespace: llmService.Namespace}, keda)
+	// --- Service: same create-or-update pattern ---
+
+	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      llmService.Name,
+			Namespace: llmService.Namespace,
+		},
+	}
+
+	svcResult, err := controllerutil.CreateOrUpdate(ctx, r.Client, service, func() error {
+		service.Spec.Selector = labels
+		service.Spec.Type = corev1.ServiceTypeNodePort
+		if len(service.Spec.Ports) == 0 {
+			service.Spec.Ports = []corev1.ServicePort{
+				{
+					Port:       80,
+					TargetPort: intstr.FromInt(80),
+				},
+			}
+		} else {
+			service.Spec.Ports[0].Port = 80
+			service.Spec.Ports[0].TargetPort = intstr.FromInt(80)
+		}
+		return controllerutil.SetControllerReference(&llmService, service, r.Scheme)
+	})
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			desiredKeda := &kedav1alpha1.ScaledObject{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      llmService.Name,
-					Namespace: llmService.Namespace,
-				},
-				Spec: kedav1alpha1.ScaledObjectSpec{
-					ScaleTargetRef: &kedav1alpha1.ScaleTarget{
-						Name: found.Name,   // found = your Deployment, fetched earlier
-						Kind: "Deployment", // hardcoded, not found.Kind (often empty)
-					},
-					PollingInterval: ptr.To[int32](5),
-					CooldownPeriod:  ptr.To[int32](5),
-					MinReplicaCount: ptr.To(desiredMin),
-					MaxReplicaCount: ptr.To(desiredMax),
-					Triggers: []kedav1alpha1.ScaleTriggers{
-						{
-							Type: "cpu",
-							Metadata: map[string]string{
-								"type":  "Utilization",
-								"value": "50",
-							},
-						},
-					},
-				},
-			}
+		log.Error(err, "unable to create or update Service", "service", service.Name)
+		return ctrl.Result{}, err
+	}
+	if svcResult != controllerutil.OperationResultNone {
+		log.Info("reconciled Service", "service", service.Name, "result", svcResult)
+	}
 
-			if err := controllerutil.SetControllerReference(&llmService, desiredKeda, r.Scheme); err != nil {
-				log.Error(err, "unable to set owner reference")
-				return ctrl.Result{}, err
-			}
+	// --- ScaledObject: same create-or-update pattern ---
 
-			if err := r.Create(ctx, desiredKeda); err != nil {
-				log.Error(err, "unable to create ScaledObject", "ScaledObject", desiredKeda.Name)
-				return ctrl.Result{}, err
-			}
-			log.Info("created ScaledObject", "ScaledObject", desiredKeda.Name)
-			return ctrl.Result{}, nil
+	scaledObject := &kedav1alpha1.ScaledObject{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      llmService.Name,
+			Namespace: llmService.Namespace,
+		},
+	}
+
+	kedaResult, err := controllerutil.CreateOrUpdate(ctx, r.Client, scaledObject, func() error {
+		scaledObject.Spec.ScaleTargetRef = &kedav1alpha1.ScaleTarget{
+			Name: deployment.Name,
+			Kind: "Deployment",
 		}
+		scaledObject.Spec.PollingInterval = ptr.To[int32](5)
+		scaledObject.Spec.CooldownPeriod = ptr.To[int32](5)
+		scaledObject.Spec.MinReplicaCount = ptr.To(desiredMin)
+		scaledObject.Spec.MaxReplicaCount = ptr.To(desiredMax)
+		if len(scaledObject.Spec.Triggers) == 0 {
+			scaledObject.Spec.Triggers = []kedav1alpha1.ScaleTriggers{
+				{
+					Type: "cpu",
+					Metadata: map[string]string{
+						"type":  "Utilization",
+						"value": "50",
+					},
+				},
+			}
+		}
+		return controllerutil.SetControllerReference(&llmService, scaledObject, r.Scheme)
+	})
+	if err != nil {
+		log.Error(err, "unable to create or update ScaledObject", "scaledObject", scaledObject.Name)
+		return ctrl.Result{}, err
+	}
+	if kedaResult != controllerutil.OperationResultNone {
+		log.Info("reconciled ScaledObject", "scaledObject", scaledObject.Name, "result", kedaResult)
+	}
 
-		log.Error(err, "unable to get ScaledObject")
+	// --- Status: reflect real observed readiness of the Deployment ---
+
+	var readyDeployment appsv1.Deployment
+	if err := r.Get(ctx, types.NamespacedName{Name: llmService.Name, Namespace: llmService.Namespace}, &readyDeployment); err != nil {
+		log.Error(err, "unable to re-fetch Deployment for status check")
 		return ctrl.Result{}, err
 	}
 
-	// ScaledObject already exists — compare actual values, not pointers, and update only if changed
-	needsUpdate := false
-
-	if keda.Spec.MinReplicaCount == nil || *keda.Spec.MinReplicaCount != desiredMin {
-		keda.Spec.MinReplicaCount = ptr.To(desiredMin)
-		needsUpdate = true
-	}
-	if keda.Spec.MaxReplicaCount == nil || *keda.Spec.MaxReplicaCount != desiredMax {
-		keda.Spec.MaxReplicaCount = ptr.To(desiredMax)
-		needsUpdate = true
+	desiredReplicas := desiredMin
+	if llmService.Spec.Replicas != nil {
+		desiredReplicas = *llmService.Spec.Replicas
 	}
 
-	if needsUpdate {
-		if err := r.Update(ctx, keda); err != nil {
-			log.Error(err, "unable to update ScaledObject", "ScaledObject", keda.Name)
-			return ctrl.Result{}, err
-		}
-		log.Info("updated ScaledObject", "ScaledObject", keda.Name)
+	if readyDeployment.Status.ReadyReplicas == desiredReplicas {
+		llmService.Status.Phase = "Ready"
+	} else {
+		llmService.Status.Phase = "Pending"
 	}
+
+	if err := r.Status().Update(ctx, &llmService); err != nil {
+		log.Error(err, "unable to update LLMService status")
+		return ctrl.Result{}, err
+	}
+
 	return ctrl.Result{}, nil
 }
 

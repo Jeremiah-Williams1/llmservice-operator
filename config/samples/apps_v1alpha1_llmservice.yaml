@@ -6,8 +6,10 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: llmservice-sample
 spec:
-  # TODO(user): Add fields here
   model: Deepseek
   replicas: 1
   gpuRequired: false
-
+  cpuRequest: "100m"
+  autoscaling:
+    minReplicaCount: 1
+    maxReplicaCount: 3

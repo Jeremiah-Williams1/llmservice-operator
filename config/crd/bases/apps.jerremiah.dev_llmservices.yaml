@@ -50,6 +50,12 @@ spec:
                     minimum: 0
                     type: integer
                 type: object
+              cpuRequest:
+                default: 100m
+                description: |-
+                  CPURequest is the CPU resource request for the container, in Kubernetes
+                  quantity format (e.g. "100m", "500m", "1").
+                type: string
               gpuRequired:
                 default: false
                 description: GPURequired indicates whether this workload needs a GPU.

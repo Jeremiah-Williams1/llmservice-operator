@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -37,6 +38,31 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+// buildResourceRequirements assembles CPU/memory requests plus, when
+// gpuCount > 0, a GPU request+limit under nvidia.com/gpu. GPUs are set in
+// BOTH requests and limits, and must be equal: unlike CPU/memory, GPUs
+// aren't a shareable or burstable resource under the default Kubernetes
+// device-plugin model — a pod gets a whole GPU or it doesn't (this is the
+// exact constraint Project 3's scheduling work exists to work around).
+func buildResourceRequirements(cpuRequest, memoryRequest string, gpuCount int32) corev1.ResourceRequirements {
+	requests := corev1.ResourceList{
+		corev1.ResourceCPU:    resource.MustParse(cpuRequest),
+		corev1.ResourceMemory: resource.MustParse(memoryRequest),
+	}
+
+	if gpuCount <= 0 {
+		return corev1.ResourceRequirements{Requests: requests}
+	}
+
+	gpuQuantity := resource.MustParse(fmt.Sprintf("%d", gpuCount))
+	requests["nvidia.com/gpu"] = gpuQuantity
+	limits := corev1.ResourceList{
+		"nvidia.com/gpu": gpuQuantity,
+	}
+
+	return corev1.ResourceRequirements{Requests: requests, Limits: limits}
+}
 
 // LLMServiceReconciler reconciles a LLMService object
 type LLMServiceReconciler struct {
@@ -94,6 +120,38 @@ func (r *LLMServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		cpuRequest = "100m"
 	}
 
+	// Same reasoning applies to Image, MemoryRequest, and Port: CRD-level
+	// defaults cover new objects, these guards cover objects created before
+	// the fields existed.
+	image := llmService.Spec.Image
+	if image == "" {
+		image = "vllm/vllm-openai:latest"
+	}
+
+	memoryRequest := llmService.Spec.MemoryRequest
+	if memoryRequest == "" {
+		memoryRequest = "2Gi"
+	}
+
+	servingPort := llmService.Spec.Port
+	if servingPort == 0 {
+		servingPort = 8000
+	}
+
+	var gpuCount int32 = 0
+	if llmService.Spec.GPUCount != nil {
+		gpuCount = *llmService.Spec.GPUCount
+	}
+
+	// vLLM's startup args: --model is always required; --tensor-parallel-size
+	// is only meaningful (and only passed) when the model is actually being
+	// split across more than one GPU. Passing tp=1 is harmless to vLLM but
+	// implies a multi-GPU setup that isn't there, so we omit it.
+	containerArgs := []string{"--model", llmService.Spec.Model}
+	if gpuCount > 1 {
+		containerArgs = append(containerArgs, "--tensor-parallel-size", fmt.Sprintf("%d", gpuCount))
+	}
+
 	labels := map[string]string{"app": llmService.Name}
 
 	// --- Deployment: create-or-update, single source of truth for its shape ---
@@ -117,12 +175,26 @@ func (r *LLMServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			Spec: corev1.PodSpec{
 				Containers: []corev1.Container{
 					{
-						Name:  "nginx",
-						Image: "nginx",
-						Resources: corev1.ResourceRequirements{
-							Requests: corev1.ResourceList{
-								corev1.ResourceCPU: resource.MustParse(cpuRequest),
+						Name:  "vllm",
+						Image: image,
+						Args:  containerArgs,
+						Ports: []corev1.ContainerPort{
+							{ContainerPort: servingPort},
+						},
+						Resources: buildResourceRequirements(cpuRequest, memoryRequest, gpuCount),
+						// ReadinessProbe waits for vLLM to report healthy before the
+						// pod is considered ready — this is what makes Status.Phase
+						// below reflect reality instead of "container started".
+						ReadinessProbe: &corev1.Probe{
+							ProbeHandler: corev1.ProbeHandler{
+								HTTPGet: &corev1.HTTPGetAction{
+									Path: "/health",
+									Port: intstr.FromInt32(servingPort),
+								},
 							},
+							InitialDelaySeconds: 10,
+							PeriodSeconds:       5,
+							FailureThreshold:    3,
 						},
 					},
 				},
@@ -153,13 +225,13 @@ func (r *LLMServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		if len(service.Spec.Ports) == 0 {
 			service.Spec.Ports = []corev1.ServicePort{
 				{
-					Port:       80,
-					TargetPort: intstr.FromInt(80),
+					Port:       servingPort,
+					TargetPort: intstr.FromInt32(servingPort),
 				},
 			}
 		} else {
-			service.Spec.Ports[0].Port = 80
-			service.Spec.Ports[0].TargetPort = intstr.FromInt(80)
+			service.Spec.Ports[0].Port = servingPort
+			service.Spec.Ports[0].TargetPort = intstr.FromInt32(servingPort)
 		}
 		return controllerutil.SetControllerReference(&llmService, service, r.Scheme)
 	})

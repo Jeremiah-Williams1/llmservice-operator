@@ -26,30 +26,28 @@ import (
 
 // LLMServiceSpec defines the desired state of LLMService
 type LLMServiceSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
-
-	// the name of the LLM from Hugging Face
-	// +kubebuilder:validation:required
 	Model string `json:"model"`
 
-	// Replicas is the desired number of pod replicas.
-	// +kubebuilder:validation:Minimum=0
-	// +kubebuilder:default=1
+	// +kubebuilder:default="vllm/vllm-openai:latest"
+	Image string `json:"image,omitempty"`
+
 	Replicas *int32 `json:"replicas,omitempty"`
 
-	// GPURequired indicates whether this workload needs a GPU.
-	// +kubebuilder:default=false
-	GpuRequired *bool `json:"gpuRequired,omitempty"`
+	// GPUCount is the number of GPUs this pod requests, and doubles as
+	// vLLM's --tensor-parallel-size when >1.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:default=0
+	GPUCount *int32 `json:"gpuCount,omitempty"`
 
-	// CPURequest is the CPU resource request for the container, in Kubernetes
-	// quantity format (e.g. "100m", "500m", "1").
 	// +kubebuilder:default="100m"
 	CPURequest string `json:"cpuRequest,omitempty"`
 
-	// Scaling defines the KEDA min/max replica bounds.
+	// +kubebuilder:default="2Gi"
+	MemoryRequest string `json:"memoryRequest,omitempty"`
+
+	// +kubebuilder:default=8000
+	Port int32 `json:"port,omitempty"`
+
 	Scaling *AutoscalingConfig `json:"autoscaling,omitempty"`
 }
 

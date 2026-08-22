@@ -117,9 +117,9 @@ func (in *LLMServiceSpec) DeepCopyInto(out *LLMServiceSpec) {
 		*out = new(int32)
 		**out = **in
 	}
-	if in.GpuRequired != nil {
-		in, out := &in.GpuRequired, &out.GpuRequired
-		*out = new(bool)
+	if in.GPUCount != nil {
+		in, out := &in.GPUCount, &out.GPUCount
+		*out = new(int32)
 		**out = **in
 	}
 	if in.Scaling != nil {

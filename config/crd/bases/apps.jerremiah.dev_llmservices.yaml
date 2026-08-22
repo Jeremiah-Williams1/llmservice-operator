@@ -40,7 +40,8 @@ spec:
             description: LLMServiceSpec defines the desired state of LLMService
             properties:
               autoscaling:
-                description: Scaling defines the KEDA min/max replica bounds.
+                description: AutoscalingConfig acts as the main wrapper inside your
+                  main application spec.
                 properties:
                   maxReplicaCount:
                     format: int32
@@ -52,22 +53,29 @@ spec:
                 type: object
               cpuRequest:
                 default: 100m
+                type: string
+              gpuCount:
+                default: 0
                 description: |-
-                  CPURequest is the CPU resource request for the container, in Kubernetes
-                  quantity format (e.g. "100m", "500m", "1").
-                type: string
-              gpuRequired:
-                default: false
-                description: GPURequired indicates whether this workload needs a GPU.
-                type: boolean
-              model:
-                description: the name of the LLM from Hugging Face
-                type: string
-              replicas:
-                default: 1
-                description: Replicas is the desired number of pod replicas.
+                  GPUCount is the number of GPUs this pod requests, and doubles as
+                  vLLM's --tensor-parallel-size when >1.
                 format: int32
                 minimum: 0
+                type: integer
+              image:
+                default: vllm/vllm-openai:latest
+                type: string
+              memoryRequest:
+                default: 2Gi
+                type: string
+              model:
+                type: string
+              port:
+                default: 8000
+                format: int32
+                type: integer
+              replicas:
+                format: int32
                 type: integer
             required:
             - model

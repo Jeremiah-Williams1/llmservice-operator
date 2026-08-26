@@ -112,6 +112,10 @@ func (r *LLMServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
+	if desiredMax < desiredMin {
+		desiredMax = desiredMin
+	}
+
 	// CPURequest has a static CRD-level default ("100m"), so by the time we
 	// see it here it should never be empty — but guard anyway since this
 	// object could have been created before the field/default existed.

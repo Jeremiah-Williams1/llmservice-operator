@@ -1,9 +1,6 @@
 resources:
 - manager.yaml
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
 images:
 - name: controller
-  newName: llmservice-operator
+  newName: 755199213482.dkr.ecr.us-east-1.amazonaws.com/llmservice-operator
   newTag: dev
-
